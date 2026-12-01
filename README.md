@@ -114,10 +114,10 @@ so the Visual C++ Redistributable is not needed.
 The installer is built with [Inno Setup 6](https://jrsoftware.org/isinfo.php):
 
 ```
-iscc installer\3DViewer.iss /DAppVersion=0.4.0
+iscc installer\3DViewer.iss /DAppVersion=0.4.1
 ```
 
-Output: `target\installer\3DViewer-0.4.0-setup.exe`.
+Output: `target\installer\3DViewer-0.4.1-setup.exe`.
 
 ## Layout
 
