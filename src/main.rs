@@ -4,6 +4,7 @@ mod anim;
 mod app;
 mod assoc;
 mod camera;
+mod gpu;
 mod i18n;
 mod loaders;
 mod net;
@@ -113,17 +114,15 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
-    let initial = args.first().map(std::path::PathBuf::from);
+    // Everything below runs before the first frame, so independent work goes to side threads:
+    // the DX12 driver the swapchain will need, and the model named on the command line.
+    let warmup = gpu::DriverWarmup::start();
+    let preload = args.first().map(|p| app::Preload::start(std::path::PathBuf::from(p)));
     update::cleanup_leftovers();
     update::sync_installed_version();
+    let wgpu_setup = gpu::setup();
+    app::profile_stage("GPU device created");
 
-    let mut wgpu_setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    wgpu_setup.device_descriptor = Arc::new(|adapter| wgpu::DeviceDescriptor {
-        label: Some("viewer device"),
-        required_features: adapter.features() & wgpu::Features::POLYGON_MODE_LINE,
-        required_limits: adapter.limits(),
-        ..Default::default()
-    });
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("3DViewer")
@@ -131,10 +130,10 @@ fn main() -> eframe::Result {
             .with_min_inner_size([480.0, 320.0])
             .with_drag_and_drop(true)
             .with_icon(Arc::new(window_icon())),
-        wgpu_options: egui_wgpu::WgpuConfiguration { wgpu_setup: egui_wgpu::WgpuSetup::CreateNew(wgpu_setup), ..Default::default() },
+        wgpu_options: egui_wgpu::WgpuConfiguration { wgpu_setup, ..Default::default() },
         depth_buffer: 0,
         multisampling: 0,
         ..Default::default()
     };
-    eframe::run_native("3DViewer", options, Box::new(move |cc| Ok(Box::new(app::ViewerApp::new(cc, initial)))))
+    eframe::run_native("3DViewer", options, Box::new(move |cc| Ok(Box::new(app::ViewerApp::new(cc, preload, warmup)))))
 }

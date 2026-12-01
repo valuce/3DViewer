@@ -2639,6 +2639,7 @@ dependencies = [
  "image",
  "memmap2",
  "meshopt",
+ "pollster",
  "quick-xml 0.42.0",
  "rfd",
  "ruzstd",

@@ -9,7 +9,7 @@ use crate::settings::{DisplayMode, Settings};
 use crate::tools::{Measure, Tool};
 use glam::Vec3;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Instant;
 
 pub struct MeshInfo {
@@ -129,6 +129,36 @@ struct Loading {
     keep_camera: bool,
 }
 
+/// The model named on the command line, parsed from the first moment of the process so
+/// the work overlaps window and GPU creation instead of waiting for the first frame.
+pub struct Preload {
+    path: PathBuf,
+    rx: mpsc::Receiver<anyhow::Result<Scene>>,
+    started: Instant,
+    /// Set once the window exists, so the loader can wake the UI when it is done.
+    ctx: Arc<OnceLock<egui::Context>>,
+}
+
+impl Preload {
+    pub fn start(path: PathBuf) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let ctx = Arc::new(OnceLock::<egui::Context>::new());
+        let (p, ctx2) = (path.clone(), ctx.clone());
+        std::thread::Builder::new()
+            .name("loader".into())
+            .spawn(move || {
+                let r = loaders::load_file(&p);
+                let _ = tx.send(r);
+                // Before the window exists nobody needs waking: the first frame polls anyway.
+                if let Some(c) = ctx2.get() {
+                    c.request_repaint();
+                }
+            })
+            .expect("spawn loader thread");
+        Self { path, rx, started: Instant::now(), ctx }
+    }
+}
+
 pub struct ViewerApp {
     pub renderer: Option<Renderer>,
     pub settings: Settings,
@@ -161,7 +191,6 @@ pub struct ViewerApp {
     applied_highlight: Option<usize>,
     pub last_frame_ms: f32,
     pub startup_ms: Option<f64>,
-    pending_open: Option<PathBuf>,
     pub tool: Tool,
     pub slice: crate::tools::Slice,
     pub measures: Vec<Measure>,
@@ -175,6 +204,8 @@ pub struct ViewerApp {
     env_uploaded: Option<(crate::render::env::EnvPreset, Option<PathBuf>)>,
     pub env_error: Option<String>,
     env_previews: Vec<(crate::render::env::EnvPreset, egui::TextureHandle)>,
+    /// Keeps the DX12 driver loaded until the first frame (see `DriverWarmup`).
+    warmup: Option<crate::gpu::DriverWarmup>,
 }
 
 pub fn process_start() -> Instant {
@@ -182,14 +213,27 @@ pub fn process_start() -> Instant {
     *START.get_or_init(Instant::now)
 }
 
+/// With `VIEWER3D_PROFILE` set, prints how long after start a stage was reached.
+pub fn profile_stage(stage: &str) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("VIEWER3D_PROFILE").is_some()) {
+        eprintln!("[startup] {:7.1} ms  {stage}", process_start().elapsed().as_secs_f64() * 1000.0);
+    }
+}
+
 impl ViewerApp {
-    pub fn new(cc: &eframe::CreationContext, initial: Option<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext, preload: Option<Preload>, warmup: Option<crate::gpu::DriverWarmup>) -> Self {
+        profile_stage("window and GPU device ready");
         let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
         crate::i18n::set_lang(settings.language.unwrap_or_else(crate::i18n::detect));
         let mut fonts = egui::FontDefinitions::default();
         egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
         cc.egui_ctx.set_fonts(fonts);
+        profile_stage("settings and fonts");
         let renderer = cc.wgpu_render_state.as_ref().map(Renderer::new);
+        if let Some(r) = &renderer {
+            profile_stage(&format!("renderer created on {}", r.adapter_info));
+        }
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = egui::Color32::from_rgb(30, 31, 36);
         visuals.window_fill = egui::Color32::from_rgb(34, 35, 41);
@@ -227,7 +271,6 @@ impl ViewerApp {
             applied_highlight: None,
             last_frame_ms: 0.0,
             startup_ms: None,
-            pending_open: initial,
             tool: Tool::Orbit,
             slice: Default::default(),
             measures: Vec::new(),
@@ -237,7 +280,15 @@ impl ViewerApp {
             env_uploaded: None,
             env_error: None,
             env_previews: Vec::new(),
+            warmup,
         };
+        if let Some(p) = preload {
+            let _ = p.ctx.set(cc.egui_ctx.clone());
+            if let Some(r) = app.renderer.as_mut() {
+                r.warm_up();
+            }
+            app.loading = Some(Loading { path: p.path, rx: p.rx, started: p.started, keep_camera: false });
+        }
         app.auto_update_check(&cc.egui_ctx);
         app
     }
@@ -401,6 +452,7 @@ impl ViewerApp {
         self.hovered_mesh = None;
         self.applied_highlight = None;
         self.summary = Some(summary);
+        profile_stage("scene shown");
     }
 
     pub fn close_model(&mut self, ctx: &egui::Context) {
@@ -863,9 +915,6 @@ fn grid(v: &mut Vec<LineVertex>, center: Vec3, extent: f32, z_up: bool, dark_lin
 
 impl eframe::App for ViewerApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if let Some(p) = self.pending_open.take() {
-            self.open(ctx, p);
-        }
         self.poll_loading(ctx);
         self.poll_update();
         self.sync_environment();
@@ -881,6 +930,8 @@ impl eframe::App for ViewerApp {
         self.ui_windows(ui.ctx());
         if self.startup_ms.is_none() {
             self.startup_ms = Some(process_start().elapsed().as_secs_f64() * 1000.0);
+            profile_stage("first frame built");
+            self.warmup = None;
         }
     }
 
