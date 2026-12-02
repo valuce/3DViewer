@@ -27,10 +27,11 @@ meshopt = "0.7"
 flate2 = "1"
 ruzstd = "0.9"
 draco-core = { version = "2.5", default-features = false, features = ["decoder", "point_cloud_decode", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
-egui-pop-phosphor = "0.15"
+egui-pop-phosphor = { version = "0.15", default-features = false, features = ["light"] }
 winreg = "0.56"
 sys-locale = "0.3"
-windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_System_Console", "Win32_Networking_WinHttp"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_System_Console", "Win32_Networking_WinHttp", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse"] }
+raw-window-handle = "0.6"
 serde_json = "1"
 sha2 = "0.10"
 half = "2"

@@ -12,6 +12,8 @@ mod player;
 mod render;
 mod scene;
 mod settings;
+mod theme;
+mod titlebar;
 mod tools;
 mod ui;
 mod update;
@@ -118,6 +120,7 @@ fn main() -> eframe::Result {
     // the DX12 driver the swapchain will need, and the model named on the command line.
     let warmup = gpu::DriverWarmup::start();
     let preload = args.first().map(|p| app::Preload::start(std::path::PathBuf::from(p)));
+    let fonts = theme::FontLoad::start();
     update::cleanup_leftovers();
     update::sync_installed_version();
     let wgpu_setup = gpu::setup();
@@ -129,11 +132,13 @@ fn main() -> eframe::Result {
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([480.0, 320.0])
             .with_drag_and_drop(true)
+            // The title bar is drawn by the app (see `titlebar.rs`).
+            .with_decorations(false)
             .with_icon(Arc::new(window_icon())),
         wgpu_options: egui_wgpu::WgpuConfiguration { wgpu_setup, ..Default::default() },
         depth_buffer: 0,
         multisampling: 0,
         ..Default::default()
     };
-    eframe::run_native("3DViewer", options, Box::new(move |cc| Ok(Box::new(app::ViewerApp::new(cc, preload, warmup)))))
+    eframe::run_native("3DViewer", options, Box::new(move |cc| Ok(Box::new(app::ViewerApp::new(cc, preload, warmup, fonts)))))
 }

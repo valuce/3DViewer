@@ -55,7 +55,7 @@ impl DisplayMode {
     }
 
     pub fn icon(self) -> &'static str {
-        use egui_phosphor::regular as i;
+        use egui_phosphor::light as i;
         match self {
             DisplayMode::Shaded => i::CUBE,
             DisplayMode::Clay => i::SPHERE,
@@ -130,6 +130,17 @@ pub struct Settings {
     pub env_hdr: Option<PathBuf>,
     /// Metres per unit assumed for files that do not say (OBJ, STL, PLY, OFF, 3DS).
     pub assumed_unit_m: Option<f64>,
+    /// Light / dark interface.
+    pub theme: ThemePref,
+}
+
+/// Interface theme; `System` follows Windows' app mode live.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemePref {
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 impl Default for Settings {
@@ -165,6 +176,7 @@ impl Default for Settings {
             env_blur: 0.35,
             env_hdr: None,
             assumed_unit_m: None,
+            theme: ThemePref::System,
         }
     }
 }

@@ -177,6 +177,8 @@ pub struct ViewerApp {
     pub show_assoc: bool,
     pub show_background: bool,
     logo: Option<egui::TextureHandle>,
+    /// 32 px app icon for the title bar.
+    pub app_icon: Option<egui::TextureHandle>,
     pub assoc_status: Option<String>,
     /// Association table shown in the window (refreshed when it opens and after Apply).
     pub assoc_rows: Vec<crate::assoc::ExtState>,
@@ -222,22 +224,27 @@ pub fn profile_stage(stage: &str) {
 }
 
 impl ViewerApp {
-    pub fn new(cc: &eframe::CreationContext, preload: Option<Preload>, warmup: Option<crate::gpu::DriverWarmup>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext,
+        preload: Option<Preload>,
+        warmup: Option<crate::gpu::DriverWarmup>,
+        fonts: crate::theme::FontLoad,
+    ) -> Self {
         profile_stage("window and GPU device ready");
         let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
         crate::i18n::set_lang(settings.language.unwrap_or_else(crate::i18n::detect));
-        let mut fonts = egui::FontDefinitions::default();
-        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-        cc.egui_ctx.set_fonts(fonts);
+        cc.egui_ctx.set_fonts(crate::theme::font_definitions(fonts.join()));
         profile_stage("settings and fonts");
         let renderer = cc.wgpu_render_state.as_ref().map(Renderer::new);
         if let Some(r) = &renderer {
             profile_stage(&format!("renderer created on {}", r.adapter_info));
         }
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = egui::Color32::from_rgb(30, 31, 36);
-        visuals.window_fill = egui::Color32::from_rgb(34, 35, 41);
-        cc.egui_ctx.set_visuals(visuals);
+        crate::theme::apply(&cc.egui_ctx, settings.theme);
+        let icon = image::load_from_memory(include_bytes!("../assets/icon_256.png")).ok().map(|i| i.into_rgba8());
+        let texture = |ctx: &egui::Context, name: &str, i: &image::RgbaImage| {
+            let ci = egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i);
+            ctx.load_texture(name, ci, egui::TextureOptions::LINEAR)
+        };
         let mut camera = OrbitCamera::default();
         camera.ortho = settings.ortho;
         camera.fov_y = settings.fov_deg.to_radians();
@@ -256,11 +263,10 @@ impl ViewerApp {
             dcc_format: false,
             show_assoc: false,
             show_background: false,
-            logo: image::load_from_memory(include_bytes!("../assets/icon_256.png")).ok().map(|i| {
-                let i = i.into_rgba8();
-                let ci = egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i);
-                cc.egui_ctx.load_texture("logo", ci, egui::TextureOptions::LINEAR)
-            }),
+            logo: icon.as_ref().map(|i| texture(&cc.egui_ctx, "logo", i)),
+            app_icon: icon
+                .as_ref()
+                .map(|i| texture(&cc.egui_ctx, "app_icon", &image::imageops::resize(i, 32, 32, image::imageops::FilterType::Lanczos3))),
             assoc_status: None,
             assoc_rows: Vec::new(),
             assoc_sel: Vec::new(),
@@ -290,6 +296,14 @@ impl ViewerApp {
             app.loading = Some(Loading { path: p.path, rx: p.rx, started: p.started, keep_camera: false });
         }
         app.auto_update_check(&cc.egui_ctx);
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(h) = cc.window_handle()
+                && let RawWindowHandle::Win32(w) = h.as_raw()
+            {
+                crate::titlebar::install(&cc.egui_ctx, w.hwnd.get());
+            }
+        }
         app
     }
 
@@ -916,6 +930,9 @@ fn grid(v: &mut Vec<LineVertex>, center: Vec3, extent: f32, z_up: bool, dark_lin
 
 impl eframe::App for ViewerApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if crate::theme::take_system_theme_change() && self.settings.theme == crate::settings::ThemePref::System {
+            crate::theme::apply(ctx, crate::settings::ThemePref::System);
+        }
         self.poll_loading(ctx);
         self.poll_update();
         self.sync_environment();

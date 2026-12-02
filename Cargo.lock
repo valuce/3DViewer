@@ -2641,6 +2641,7 @@ dependencies = [
  "meshopt",
  "pollster",
  "quick-xml 0.42.0",
+ "raw-window-handle",
  "rfd",
  "ruzstd",
  "serde",

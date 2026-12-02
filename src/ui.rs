@@ -6,7 +6,7 @@ use crate::i18n::{Lang, tr};
 use crate::scene::Topology;
 use crate::settings::{BG_PRESETS, DisplayMode};
 use crate::tools::Tool;
-use egui_phosphor::regular as icon;
+use egui_phosphor::light as icon;
 
 /// "1234567" -> "1 234 567".
 pub fn group(n: usize) -> String {
@@ -98,9 +98,38 @@ fn help_rows() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
+/// Fluent command-bar button: transparent, subtle hover, accent fill when checked.
+fn icon_button(ui: &mut egui::Ui, glyph: &str, checked: bool) -> egui::Response {
+    let p = crate::theme::palette_of(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(36.0, 32.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let down = resp.is_pointer_button_down_on();
+        let fill = match (checked, down, resp.hovered()) {
+            (true, true, _) => p.accent_pressed,
+            (true, false, true) => p.accent_hover,
+            (true, false, false) => p.accent,
+            (false, true, _) => p.subtle_pressed,
+            (false, false, true) => p.subtle_hover,
+            _ => egui::Color32::TRANSPARENT,
+        };
+        ui.painter().rect_filled(rect, 4.0, fill);
+        let color = if !ui.is_enabled() {
+            p.text_disabled
+        } else if checked {
+            p.on_accent
+        } else if down {
+            p.text_secondary
+        } else {
+            p.text
+        };
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(18.0), color);
+    }
+    resp
+}
+
 /// Icon toggle with a tooltip: "title — hint (key)".
 fn tool_toggle(ui: &mut egui::Ui, on: &mut bool, glyph: &str, title: &str, hint: &str, key: &str) -> bool {
-    let r = ui.selectable_label(*on, egui::RichText::new(glyph).size(18.0)).on_hover_ui(|ui| tip(ui, title, hint, key));
+    let r = icon_button(ui, glyph, *on).on_hover_ui(|ui| tip(ui, title, hint, key));
     if r.clicked() {
         *on = !*on;
         return true;
@@ -109,12 +138,17 @@ fn tool_toggle(ui: &mut egui::Ui, on: &mut bool, glyph: &str, title: &str, hint:
 }
 
 fn tool_button(ui: &mut egui::Ui, glyph: &str, title: &str, hint: &str, key: &str) -> bool {
-    ui.add(egui::Button::new(egui::RichText::new(glyph).size(18.0)).frame(false)).on_hover_ui(|ui| tip(ui, title, hint, key)).clicked()
+    icon_button(ui, glyph, false).on_hover_ui(|ui| tip(ui, title, hint, key)).clicked()
+}
+
+/// Short vertical divider between toolbar groups.
+fn bar_separator(ui: &mut egui::Ui) {
+    ui.add(egui::Separator::default().vertical().shrink(6.0));
 }
 
 fn tip(ui: &mut egui::Ui, title: &str, hint: &str, key: &str) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(title).strong());
+        ui.label(crate::theme::semibold(title));
         if !key.is_empty() {
             ui.label(egui::RichText::new(key).weak().monospace());
         }
@@ -124,36 +158,73 @@ fn tip(ui: &mut egui::Ui, title: &str, hint: &str, key: &str) {
     }
 }
 
+/// Leading columns of a Fluent menu entry.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    /// The menu has no check column.
+    None,
+    Check(bool),
+    Radio(bool),
+}
+
+/// Menu entry content: check / bullet column, icon column (`None` = the menu has no icons),
+/// label. Both columns are 16 px wide whatever they hold, so entries line up.
+fn menu_text(mark: Mark, glyph: Option<&str>, label: &str) -> egui::Atoms<'static> {
+    use egui::AtomExt as _;
+    let column = egui::Vec2::splat(16.0);
+    let mut atoms = egui::Atoms::default();
+    match mark {
+        Mark::None => {}
+        Mark::Check(on) => atoms.push_right(egui::Atom::paint(column, move |ui, a| {
+            if on {
+                let p = |x: f32, y: f32| a.rect.center() + egui::vec2(x, y);
+                let line = vec![p(-5.0, 0.0), p(-1.5, 3.5), p(5.0, -3.5)];
+                ui.painter().add(egui::Shape::line(line, egui::Stroke::new(1.2, a.fallback_text_color)));
+            }
+        })),
+        Mark::Radio(on) => atoms.push_right(egui::Atom::paint(column, move |ui, a| {
+            if on {
+                ui.painter().circle_filled(a.rect.center(), 3.0, a.fallback_text_color);
+            }
+        })),
+    }
+    if let Some(g) = glyph {
+        atoms.push_right(egui::RichText::new(g.to_owned()).atom_size(column));
+    }
+    atoms.push_right(label.to_owned());
+    atoms
+}
+
+/// Fluent menu item: 28 px tall, keyboard shortcut right-aligned in secondary text.
+fn menu_entry<'a>(mark: Mark, glyph: Option<&str>, label: &str, key: &'a str) -> egui::Button<'a> {
+    egui::Button::new(menu_text(mark, glyph, label)).shortcut_text(key).min_size(egui::vec2(0.0, 28.0))
+}
+
+/// Dialog title: 20 px semibold, as Fluent dialogs have.
+fn dialog_title(t: &str) -> egui::RichText {
+    crate::theme::semibold(t).size(20.0)
+}
+
+fn ok_green(ctx: &egui::Context) -> egui::Color32 {
+    crate::theme::palette_of(ctx).success
+}
+
+fn warn_colour(ctx: &egui::Context) -> egui::Color32 {
+    crate::theme::palette_of(ctx).caution
+}
+
 impl ViewerApp {
     pub fn ui_panels(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        egui::Panel::top("menu").show(ui, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                self.menu_file(ui, &ctx);
-                self.menu_view(ui);
-                ui.menu_button(tr("Справка", "Help"), |ui| {
-                    if ui.button(format!("{}  {}   F1", icon::KEYBOARD, tr("Горячие клавиши", "Keyboard shortcuts"))).clicked()
-                    {
-                        self.show_help = true;
-                        ui.close();
-                    }
-                    if ui.button(format!("{}  {}", icon::ARROW_CIRCLE_UP, tr("Проверить обновления…", "Check for updates…"))).clicked()
-                    {
-                        self.open_update_window(&ctx);
-                        ui.close();
-                    }
-                    if ui.button(format!("{}  {}", icon::GITHUB_LOGO, tr("Страница проекта", "Project page"))).clicked() {
-                        open_url(&format!("https://github.com/{}", crate::update::REPO));
-                        ui.close();
-                    }
-                });
-            });
-        });
-        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &ctx));
+        self.title_bar(ui, &ctx);
+        let fill = crate::theme::palette_of(&ctx).bg_base;
+        let bar = egui::Frame::NONE.fill(fill).inner_margin(egui::Margin::symmetric(6, 4));
+        egui::Panel::top("toolbar").frame(bar).show(ui, |ui| self.toolbar(ui, &ctx));
         self.update_banner_panel(ui, &ctx);
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        let status = egui::Frame::NONE.fill(fill).inner_margin(egui::Margin::symmetric(10, 4));
+        egui::Panel::bottom("status").frame(status).show(ui, |ui| self.status_bar(ui));
         if self.player.is_some() {
-            egui::Panel::bottom("timeline").show(ui, |ui| self.timeline(ui));
+            egui::Panel::bottom("timeline").frame(bar).show(ui, |ui| self.timeline(ui));
         }
         if self.settings.show_info {
             egui::Panel::right("info").resizable(true).default_size(310.0).min_size(220.0).show(ui, |ui| {
@@ -162,26 +233,46 @@ impl ViewerApp {
         }
     }
 
-    fn menu_file(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(crate) fn menu_help(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.menu_button(tr("Справка", "Help"), |ui| {
+            if ui.add(menu_entry(Mark::None, Some(icon::KEYBOARD), tr("Горячие клавиши", "Keyboard shortcuts"), "F1")).clicked()
+            {
+                self.show_help = true;
+                ui.close();
+            }
+            if ui.add(menu_entry(Mark::None, Some(icon::ARROW_CIRCLE_UP), tr("Проверить обновления…", "Check for updates…"), "")).clicked()
+            {
+                self.open_update_window(ctx);
+                ui.close();
+            }
+            if ui.add(menu_entry(Mark::None, Some(icon::GITHUB_LOGO), tr("Страница проекта", "Project page"), "")).clicked()
+            {
+                open_url(&format!("https://github.com/{}", crate::update::REPO));
+                ui.close();
+            }
+        });
+    }
+
+    pub(crate) fn menu_file(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.menu_button(tr("Файл", "File"), |ui| {
-            if ui.button(format!("{}  {}   Ctrl+O", icon::FOLDER_OPEN, tr("Открыть…", "Open…"))).clicked() {
+            if ui.add(menu_entry(Mark::None, Some(icon::FOLDER_OPEN), tr("Открыть…", "Open…"), "Ctrl+O")).clicked() {
                 ui.close();
                 self.open_dialog(ctx);
             }
-            ui.menu_button(format!("{}  {}", icon::CLOCK_COUNTER_CLOCKWISE, tr("Недавние", "Recent")), |ui| {
+            ui.menu_button(menu_text(Mark::None, Some(icon::CLOCK_COUNTER_CLOCKWISE), tr("Недавние", "Recent")), |ui| {
                 if self.settings.recent.is_empty() {
-                    ui.label(tr("пусто", "empty"));
+                    ui.label(egui::RichText::new(tr("пусто", "empty")).weak());
                 }
                 let mut open = None;
                 for p in &self.settings.recent {
                     let name = p.file_name().unwrap_or_default().to_string_lossy();
-                    if ui.button(name).on_hover_text(p.display().to_string()).clicked() {
+                    if ui.add(menu_entry(Mark::None, None, &name, "")).on_hover_text(p.display().to_string()).clicked() {
                         open = Some(p.clone());
                     }
                 }
                 if !self.settings.recent.is_empty() {
                     ui.separator();
-                    if ui.button(tr("Очистить список", "Clear list")).clicked() {
+                    if ui.add(menu_entry(Mark::None, None, tr("Очистить список", "Clear list"), "")).clicked() {
                         self.settings.recent.clear();
                         ui.close();
                     }
@@ -193,32 +284,27 @@ impl ViewerApp {
             });
             ui.separator();
             let has = self.summary.is_some();
-            if ui
-                .add_enabled(has, egui::Button::new(format!("{}  {}   F5", icon::ARROW_CLOCKWISE, tr("Перезагрузить", "Reload"))))
-                .clicked()
+            if ui.add_enabled(has, menu_entry(Mark::None, Some(icon::ARROW_CLOCKWISE), tr("Перезагрузить", "Reload"), "F5")).clicked()
             {
                 ui.close();
                 self.reload(ctx);
             }
             if ui
-                .add_enabled(
-                    has,
-                    egui::Button::new(format!("{}  {}   PgUp", icon::CARET_LEFT, tr("Предыдущий в папке", "Previous in folder"))),
-                )
+                .add_enabled(has, menu_entry(Mark::None, Some(icon::CARET_LEFT), tr("Предыдущий в папке", "Previous in folder"), "PgUp"))
                 .clicked()
             {
                 ui.close();
                 self.browse(ctx, -1);
             }
             if ui
-                .add_enabled(has, egui::Button::new(format!("{}  {}   PgDn", icon::CARET_RIGHT, tr("Следующий в папке", "Next in folder"))))
+                .add_enabled(has, menu_entry(Mark::None, Some(icon::CARET_RIGHT), tr("Следующий в папке", "Next in folder"), "PgDn"))
                 .clicked()
             {
                 ui.close();
                 self.browse(ctx, 1);
             }
             if ui
-                .add_enabled(has, egui::Button::new(format!("{}  {}", icon::FOLDER_OPEN, tr("Показать в проводнике", "Show in Explorer"))))
+                .add_enabled(has, menu_entry(Mark::None, Some(icon::FOLDER_OPEN), tr("Показать в проводнике", "Show in Explorer"), ""))
                 .clicked()
             {
                 ui.close();
@@ -228,64 +314,74 @@ impl ViewerApp {
                     let _ = std::process::Command::new("explorer").arg(arg).spawn();
                 }
             }
-            if ui.add_enabled(has, egui::Button::new(format!("{}  {}", icon::X, tr("Закрыть модель", "Close model")))).clicked()
-            {
+            if ui.add_enabled(has, menu_entry(Mark::None, Some(icon::X), tr("Закрыть модель", "Close model"), "")).clicked() {
                 ui.close();
                 self.close_model(ctx);
             }
             ui.separator();
-            if ui.button(format!("{}  {}", icon::LINK, tr("Ассоциации файлов…", "File associations…"))).clicked() {
+            if ui.add(menu_entry(Mark::None, Some(icon::LINK), tr("Ассоциации файлов…", "File associations…"), "")).clicked()
+            {
                 self.open_assoc_window();
                 ui.close();
             }
             ui.separator();
-            if ui.button(tr("Выход", "Exit")).clicked() {
+            if ui.add(menu_entry(Mark::None, Some(""), tr("Выход", "Exit"), "Alt+F4")).clicked() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
     }
 
-    fn menu_view(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn menu_view(&mut self, ui: &mut egui::Ui) {
         ui.menu_button(tr("Вид", "View"), |ui| {
             for (i, m) in DisplayMode::ALL.iter().enumerate() {
-                ui.radio_value(&mut self.settings.mode, *m, format!("{}  {}   {}", m.icon(), m.label(), i + 1));
+                let key = format!("{}", i + 1);
+                if ui.add(menu_entry(Mark::Radio(self.settings.mode == *m), Some(m.icon()), m.label(), &key)).clicked() {
+                    self.settings.mode = *m;
+                }
             }
             ui.separator();
-            let mut vc = self.vertex_colors;
+            let check = |ui: &mut egui::Ui, on: &mut bool, label: &str, key: &str| {
+                let r = ui.add(menu_entry(Mark::Check(*on), Some(""), label, key));
+                if r.clicked() {
+                    *on = !*on;
+                }
+                r.clicked()
+            };
             let s = &mut self.settings;
-            ui.checkbox(&mut s.wire_overlay, format!("{}   W", tr("Рёбра поверх модели", "Edges over the model")));
-            ui.checkbox(&mut s.textures, format!("{}   T", tr("Текстуры", "Textures")));
-            ui.checkbox(&mut s.flat_shading, format!("{}   L", tr("Плоское затенение", "Flat shading")));
-            ui.checkbox(&mut s.backface_culling, format!("{}   C", tr("Отсекать задние грани", "Back-face culling")));
-            if ui.checkbox(&mut vc, format!("{}   V", tr("Цвета вершин в материале", "Vertex colours in materials"))).changed()
-            {
+            check(ui, &mut s.wire_overlay, tr("Рёбра поверх модели", "Edges over the model"), "W");
+            check(ui, &mut s.textures, tr("Текстуры", "Textures"), "T");
+            check(ui, &mut s.flat_shading, tr("Плоское затенение", "Flat shading"), "L");
+            check(ui, &mut s.backface_culling, tr("Отсекать задние грани", "Back-face culling"), "C");
+            let mut vc = self.vertex_colors;
+            if check(ui, &mut vc, tr("Цвета вершин в материале", "Vertex colours in materials"), "V") {
                 self.set_vertex_colors(vc);
             }
             ui.separator();
             let s = &mut self.settings;
-            ui.checkbox(&mut s.show_grid, format!("{}   G", tr("Сетка", "Grid")));
-            ui.checkbox(&mut s.show_axes, format!("{}   X", tr("Оси", "Axes")));
-            ui.checkbox(&mut s.show_bbox, format!("{}   B", tr("Габаритный бокс", "Bounding box")));
-            ui.checkbox(&mut s.show_info, format!("{}   I", tr("Панель информации", "Info panel")));
+            check(ui, &mut s.show_grid, tr("Сетка", "Grid"), "G");
+            check(ui, &mut s.show_axes, tr("Оси", "Axes"), "X");
+            check(ui, &mut s.show_bbox, tr("Габаритный бокс", "Bounding box"), "B");
+            check(ui, &mut s.show_info, tr("Панель информации", "Info panel"), "I");
             ui.separator();
-            if ui.checkbox(&mut s.ortho, format!("{}   P", tr("Ортогональная проекция", "Orthographic"))).changed() {
+            if check(ui, &mut s.ortho, tr("Ортогональная проекция", "Orthographic"), "P") {
                 self.camera.ortho = self.settings.ortho;
                 if self.camera.ortho && self.tool == Tool::Fly {
                     self.set_tool(Tool::Orbit);
                 }
             }
-            ui.checkbox(&mut self.camera.z_up, format!("{}   U", tr("Ось Z вверх", "Z axis up")));
-            ui.menu_button(format!("{}  {}", icon::CAMERA, tr("Камера", "Camera")), |ui| self.camera_menu(ui));
+            check(ui, &mut self.camera.z_up, tr("Ось Z вверх", "Z axis up"), "U");
+            ui.menu_button(menu_text(Mark::Check(false), Some(icon::CAMERA), tr("Камера", "Camera")), |ui| self.camera_menu(ui));
             ui.separator();
-            if ui.button(format!("{}  {}", icon::PAINT_BUCKET, tr("Фон…", "Background…"))).clicked() {
+            if ui.add(menu_entry(Mark::Check(false), Some(icon::PAINT_BUCKET), tr("Фон…", "Background…"), "")).clicked() {
                 self.show_background = true;
                 ui.close();
             }
-            if ui.button(format!("{}  {}", icon::SLIDERS_HORIZONTAL, tr("Настройки…", "Settings…"))).clicked() {
+            if ui.add(menu_entry(Mark::Check(false), Some(icon::SLIDERS_HORIZONTAL), tr("Настройки…", "Settings…"), "")).clicked()
+            {
                 self.show_view_settings = true;
                 ui.close();
             }
-            ui.menu_button(format!("{}  {}", icon::TRANSLATE, tr("Язык / Language", "Language / Язык")), |ui| {
+            ui.menu_button(menu_text(Mark::Check(false), Some(icon::TRANSLATE), tr("Язык / Language", "Language / Язык")), |ui| {
                 self.language_menu(ui)
             });
         });
@@ -293,9 +389,12 @@ impl ViewerApp {
 
     fn language_menu(&mut self, ui: &mut egui::Ui) {
         let mut choice = self.settings.language;
-        ui.radio_value(&mut choice, None, tr("Как в системе", "System default"));
-        ui.radio_value(&mut choice, Some(Lang::Ru), "Русский");
-        ui.radio_value(&mut choice, Some(Lang::En), "English");
+        for (value, label) in [(None, tr("Как в системе", "System default")), (Some(Lang::Ru), "Русский"), (Some(Lang::En), "English")]
+        {
+            if ui.add(menu_entry(Mark::Radio(choice == value), None, label, "")).clicked() {
+                choice = value;
+            }
+        }
         if choice != self.settings.language {
             self.settings.language = choice;
             crate::i18n::set_lang(choice.unwrap_or_else(crate::i18n::detect));
@@ -304,8 +403,7 @@ impl ViewerApp {
 
     fn camera_menu(&mut self, ui: &mut egui::Ui) {
         for (name, p, key) in views() {
-            let label = if key.is_empty() { name.to_string() } else { format!("{name}   {key}") };
-            if ui.button(label).clicked() {
+            if ui.add(menu_entry(Mark::None, None, name, key)).clicked() {
                 self.camera.set_preset(p);
                 if p == ViewPreset::Iso {
                     self.frame_model();
@@ -314,7 +412,7 @@ impl ViewerApp {
             }
         }
         ui.separator();
-        if ui.button(format!("{}   F", tr("Показать целиком", "Frame model"))).clicked() {
+        if ui.add(menu_entry(Mark::None, None, tr("Показать целиком", "Frame model"), "F")).clicked() {
             self.frame_model();
             ui.close();
         }
@@ -326,16 +424,15 @@ impl ViewerApp {
             if tool_button(ui, icon::FOLDER_OPEN, tr("Открыть", "Open"), tr("Открыть модель", "Open a model"), "Ctrl+O") {
                 self.open_dialog(ctx);
             }
-            ui.separator();
+            bar_separator(ui);
             for (i, m) in DisplayMode::ALL.iter().enumerate() {
-                let sel = self.settings.mode == *m;
                 let key = format!("{}", i + 1);
-                let r = ui.selectable_label(sel, egui::RichText::new(m.icon()).size(18.0)).on_hover_ui(|ui| tip(ui, m.label(), m.hint(), &key));
+                let r = icon_button(ui, m.icon(), self.settings.mode == *m).on_hover_ui(|ui| tip(ui, m.label(), m.hint(), &key));
                 if r.clicked() {
                     self.settings.mode = *m;
                 }
             }
-            ui.separator();
+            bar_separator(ui);
             let s = &mut self.settings;
             tool_toggle(ui, &mut s.wire_overlay, icon::POLYGON, tr("Рёбра", "Edges"), tr("Каркас поверх модели", "Wireframe over the model"), "W");
             tool_toggle(ui, &mut s.textures, icon::IMAGE, tr("Текстуры", "Textures"), tr("Показывать текстуры материалов", "Show material textures"), "T");
@@ -350,24 +447,23 @@ impl ViewerApp {
             }
             let s = &mut self.settings;
             tool_toggle(ui, &mut s.backface_culling, icon::EYE_SLASH, tr("Отсечение", "Culling"), tr("Скрывать задние грани", "Hide back faces"), "C");
-            ui.separator();
+            bar_separator(ui);
             tool_toggle(ui, &mut s.show_grid, icon::GRID_FOUR, tr("Сетка", "Grid"), tr("Сетка пола под моделью", "Floor grid under the model"), "G");
             tool_toggle(ui, &mut s.show_axes, icon::ARROWS_OUT_CARDINAL, tr("Оси", "Axes"), tr("Оси X/Y/Z в начале координат", "X/Y/Z axes at the origin"), "X");
             tool_toggle(ui, &mut s.show_bbox, icon::BOUNDING_BOX, tr("Габариты", "Bounds"), tr("Габаритный бокс модели", "Model bounding box"), "B");
-            ui.separator();
+            bar_separator(ui);
             if tool_toggle(ui, &mut s.ortho, icon::PERSPECTIVE, tr("Ортогональная проекция", "Orthographic"), tr("Без перспективы", "No perspective"), "P") {
                 self.camera.ortho = self.settings.ortho;
                 if self.camera.ortho && self.tool == Tool::Fly {
                     self.set_tool(Tool::Orbit);
                 }
             }
-            ui.menu_button(egui::RichText::new(icon::CAMERA).size(18.0), |ui| self.camera_menu(ui))
-                .response
-                .on_hover_ui(|ui| tip(ui, tr("Камера", "Camera"), tr("Стандартные виды", "Standard views"), ""));
+            let cam = icon_button(ui, icon::CAMERA, false).on_hover_ui(|ui| tip(ui, tr("Камера", "Camera"), tr("Стандартные виды", "Standard views"), ""));
+            egui::Popup::menu(&cam).show(|ui| self.camera_menu(ui));
             if tool_button(ui, icon::CORNERS_OUT, tr("Показать целиком", "Frame model"), "", "F") {
                 self.frame_model();
             }
-            ui.separator();
+            bar_separator(ui);
             for (t, glyph, title, hint) in [
                 (Tool::Orbit, icon::CURSOR, tr("Вращение", "Orbit"), tr("Обычный режим: вращать, сдвигать, приближать", "Default: orbit, pan, zoom")),
                 (Tool::Fly, icon::PERSON_SIMPLE_WALK, tr("Прогулка", "Walk"), tr("Ходить по сцене: WASD и мышь", "Walk through the scene with WASD and the mouse")),
@@ -375,7 +471,7 @@ impl ViewerApp {
                 (Tool::Angle, icon::ANGLE, tr("Угол", "Angle"), tr("Угол по трём точкам: начало, вершина, конец", "Angle through three points: start, vertex, end")),
             ] {
                 let key = if t == Tool::Orbit { "Esc" } else { "" };
-                let r = ui.selectable_label(self.tool == t, egui::RichText::new(glyph).size(18.0)).on_hover_ui(|ui| tip(ui, title, hint, key));
+                let r = icon_button(ui, glyph, self.tool == t).on_hover_ui(|ui| tip(ui, title, hint, key));
                 if r.clicked() {
                     self.set_tool(if self.tool == t { Tool::Orbit } else { t });
                 }
@@ -384,7 +480,7 @@ impl ViewerApp {
             if tool_toggle(ui, &mut sl, icon::KNIFE, tr("Срез", "Section"), tr("Разрезать модель плоскостью и заглянуть внутрь", "Cut the model with a plane to look inside"), "") {
                 self.slice.enabled = sl;
             }
-            ui.separator();
+            bar_separator(ui);
             let mut bg = self.show_background;
             if tool_toggle(ui, &mut bg, icon::PAINT_BUCKET, tr("Фон", "Background"), tr("Цвет и градиент фона", "Background colour and gradient"), "") {
                 self.show_background = bg;
@@ -445,32 +541,46 @@ impl ViewerApp {
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let p = crate::theme::palette_of(ui.ctx());
+        let caption = |t: String| egui::RichText::new(t).small().color(p.text_secondary);
         ui.horizontal(|ui| {
-            if let Some(s) = &self.summary {
-                ui.label(egui::RichText::new(s.path.file_name().unwrap_or_default().to_string_lossy()).strong());
-                ui.separator();
-                ui.label(format!("{} {}", tr("вершин", "vertices"), group(s.vertices)));
-                ui.label(format!("{} {}", tr("треугольников", "triangles"), group(s.triangles)));
-                ui.separator();
-                ui.label(format!(
-                    "{} {:.0} {} + GPU {:.0} {}",
-                    tr("загрузка", "load"),
-                    s.load_ms,
-                    tr("мс", "ms"),
-                    s.upload_ms,
-                    tr("мс", "ms")
-                ));
-            } else {
-                ui.label(tr("модель не открыта", "no model open"));
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(r) = &self.renderer {
-                    ui.label(egui::RichText::new(&r.adapter_info).weak());
-                    ui.separator();
-                    ui.label(egui::RichText::new(format!("MSAA {}×", r.sample_count)).weak());
+                    ui.label(caption(r.adapter_info.clone()));
+                    bar_separator(ui);
+                    ui.label(caption(format!("MSAA {}×", r.sample_count)));
                 }
-                ui.separator();
-                ui.label(egui::RichText::new(format!("{} {:.2} {}", tr("кадр", "frame"), self.last_frame_ms, tr("мс", "ms"))).weak());
+                bar_separator(ui);
+                ui.label(caption(format!("{} {:.2} {}", tr("кадр", "frame"), self.last_frame_ms, tr("мс", "ms"))));
+                // The file name gets what is left and is cut with "…" when long.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let Some(s) = &self.summary else {
+                        ui.label(caption(tr("модель не открыта", "no model open").into()));
+                        return;
+                    };
+                    let stats = format!(
+                        "{} {}   {} {}   {} {:.0} {} + GPU {:.0} {}",
+                        tr("вершин", "vertices"),
+                        group(s.vertices),
+                        tr("треугольников", "triangles"),
+                        group(s.triangles),
+                        tr("загрузка", "load"),
+                        s.load_ms,
+                        tr("мс", "ms"),
+                        s.upload_ms,
+                        tr("мс", "ms")
+                    );
+                    let font = egui::TextStyle::Small.resolve(ui.style());
+                    let stats_w = ui.painter().layout_no_wrap(stats.clone(), font, p.text).size().x;
+                    let name = s.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let name_w = (ui.available_width() - stats_w - 24.0).max(40.0);
+                    ui.scope(|ui| {
+                        ui.set_max_width(name_w);
+                        ui.add(egui::Label::new(egui::RichText::new(name).small().color(p.text)).truncate());
+                    });
+                    bar_separator(ui);
+                    ui.add(egui::Label::new(caption(stats)).truncate());
+                });
             });
         });
     }
@@ -493,7 +603,7 @@ impl ViewerApp {
             ui.end_row();
         };
 
-        egui::CollapsingHeader::new(format!("{}  {}", icon::FILE_ARROW_DOWN, tr("Файл", "File")))
+        egui::CollapsingHeader::new(crate::theme::semibold(format!("{}  {}", icon::FILE_ARROW_DOWN, tr("Файл", "File"))))
             .id_salt("h_file")
             .default_open(true)
             .show(ui, |ui| {
@@ -511,7 +621,7 @@ impl ViewerApp {
                 ui.add(egui::Label::new(egui::RichText::new(s.path.display().to_string()).small().weak()).wrap());
             });
 
-        egui::CollapsingHeader::new(format!("{}  {}", icon::TRIANGLE, tr("Геометрия", "Geometry")))
+        egui::CollapsingHeader::new(crate::theme::semibold(format!("{}  {}", icon::TRIANGLE, tr("Геометрия", "Geometry"))))
             .id_salt("h_geo")
             .default_open(true)
             .show(ui, |ui| {
@@ -538,7 +648,7 @@ impl ViewerApp {
                 });
             });
 
-        egui::CollapsingHeader::new(format!("{}  {}", icon::BOUNDING_BOX, tr("Габариты", "Bounds")))
+        egui::CollapsingHeader::new(crate::theme::semibold(format!("{}  {}", icon::BOUNDING_BOX, tr("Габариты", "Bounds"))))
             .id_salt("h_bounds")
             .default_open(true)
             .show(ui, |ui| {
@@ -555,7 +665,7 @@ impl ViewerApp {
                     ui.label(egui::RichText::new(tr("Пивот", "Pivot")).weak()).on_hover_text(pivot_hint());
                     let (text, far) = pivot_text(&b, self.camera.z_up);
                     let value = if far {
-                        egui::RichText::new(text).color(egui::Color32::from_rgb(240, 170, 80))
+                        egui::RichText::new(text).color(crate::theme::palette_of(ui.ctx()).caution)
                     } else {
                         egui::RichText::new(text)
                     };
@@ -567,7 +677,7 @@ impl ViewerApp {
 
         let i = &s.info;
         if i.nodes + i.skins + i.bones + i.cameras + i.lights + i.morph_targets + i.animations.len() > 0 {
-            egui::CollapsingHeader::new(format!("{}  {}", icon::TREE_STRUCTURE, tr("Сцена", "Scene")))
+            egui::CollapsingHeader::new(crate::theme::semibold(format!("{}  {}", icon::TREE_STRUCTURE, tr("Сцена", "Scene"))))
                 .id_salt("h_scene")
                 .default_open(true)
                 .show(ui, |ui| {
@@ -598,7 +708,7 @@ impl ViewerApp {
 
         let mut hovered = None;
         let mut vis_changes = Vec::new();
-        egui::CollapsingHeader::new(format!("{}  {} ({})", icon::STACK, tr("Меши", "Meshes"), s.meshes.len()))
+        egui::CollapsingHeader::new(crate::theme::semibold(format!("{}  {} ({})", icon::STACK, tr("Меши", "Meshes"), s.meshes.len())))
             .id_salt("h_meshes")
             .default_open(s.meshes.len() <= 30)
             .show(ui, |ui| {
@@ -643,57 +753,67 @@ impl ViewerApp {
             });
 
         if !s.materials.is_empty() {
-            egui::CollapsingHeader::new(format!("{}  {} ({})", icon::PALETTE, tr("Материалы", "Materials"), s.materials.len()))
-                .id_salt("h_mats")
-                .default_open(s.materials.len() <= 12)
-                .show(ui, |ui| {
-                    for m in s.materials.iter().take(500) {
-                        ui.horizontal(|ui| {
-                            let c = m.base_color;
-                            let to_srgb = |x: f32| {
-                                (if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 } * 255.0).clamp(0.0, 255.0) as u8
-                            };
-                            let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                            ui.painter().rect_filled(r, 3.0, egui::Color32::from_rgb(to_srgb(c[0]), to_srgb(c[1]), to_srgb(c[2])));
-                            ui.label(&m.name).on_hover_ui(|ui| {
-                                ui.label(format!("{}: {:.2} {:.2} {:.2} α {:.2}", tr("цвет", "colour"), c[0], c[1], c[2], c[3]));
-                                ui.label(format!(
-                                    "{} {:.2}  {} {:.2}",
-                                    tr("металл", "metallic"),
-                                    m.metallic,
-                                    tr("шероховатость", "roughness"),
-                                    m.roughness
-                                ));
-                                if m.blend {
-                                    ui.label(tr("прозрачный", "transparent"));
-                                }
-                                if m.double_sided {
-                                    ui.label(tr("двусторонний", "double-sided"));
-                                }
-                            });
-                            if !m.maps.is_empty() {
-                                ui.label(egui::RichText::new(m.maps.join(", ")).small().weak());
+            egui::CollapsingHeader::new(crate::theme::semibold(format!(
+                "{}  {} ({})",
+                icon::PALETTE,
+                tr("Материалы", "Materials"),
+                s.materials.len()
+            )))
+            .id_salt("h_mats")
+            .default_open(s.materials.len() <= 12)
+            .show(ui, |ui| {
+                for m in s.materials.iter().take(500) {
+                    ui.horizontal(|ui| {
+                        let c = m.base_color;
+                        let to_srgb = |x: f32| {
+                            (if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 } * 255.0).clamp(0.0, 255.0) as u8
+                        };
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                        ui.painter().rect_filled(r, 3.0, egui::Color32::from_rgb(to_srgb(c[0]), to_srgb(c[1]), to_srgb(c[2])));
+                        ui.label(&m.name).on_hover_ui(|ui| {
+                            ui.label(format!("{}: {:.2} {:.2} {:.2} α {:.2}", tr("цвет", "colour"), c[0], c[1], c[2], c[3]));
+                            ui.label(format!(
+                                "{} {:.2}  {} {:.2}",
+                                tr("металл", "metallic"),
+                                m.metallic,
+                                tr("шероховатость", "roughness"),
+                                m.roughness
+                            ));
+                            if m.blend {
+                                ui.label(tr("прозрачный", "transparent"));
+                            }
+                            if m.double_sided {
+                                ui.label(tr("двусторонний", "double-sided"));
                             }
                         });
-                    }
-                });
+                        if !m.maps.is_empty() {
+                            ui.label(egui::RichText::new(m.maps.join(", ")).small().weak());
+                        }
+                    });
+                }
+            });
         }
 
         if !s.textures.is_empty() {
-            egui::CollapsingHeader::new(format!("{}  {} ({})", icon::IMAGE, tr("Текстуры", "Textures"), s.textures.len()))
-                .id_salt("h_tex")
-                .default_open(s.textures.len() <= 12)
-                .show(ui, |ui| {
-                    for (name, w, h) in &s.textures {
-                        ui.label(format!("{name}  ·  {w}×{h}"));
-                    }
-                });
+            egui::CollapsingHeader::new(crate::theme::semibold(format!(
+                "{}  {} ({})",
+                icon::IMAGE,
+                tr("Текстуры", "Textures"),
+                s.textures.len()
+            )))
+            .id_salt("h_tex")
+            .default_open(s.textures.len() <= 12)
+            .show(ui, |ui| {
+                for (name, w, h) in &s.textures {
+                    ui.label(format!("{name}  ·  {w}×{h}"));
+                }
+            });
         }
 
         if !s.info.warnings.is_empty() {
             egui::CollapsingHeader::new(
                 egui::RichText::new(format!("{}  {} ({})", icon::WARNING, tr("Предупреждения", "Warnings"), s.info.warnings.len()))
-                    .color(egui::Color32::from_rgb(240, 190, 80)),
+                    .color(crate::theme::palette_of(ui.ctx()).caution),
             )
             .id_salt("h_warn")
             .default_open(true)
@@ -720,15 +840,21 @@ impl ViewerApp {
 
     pub fn ui_windows(&mut self, ctx: &egui::Context) {
         let mut open = self.show_help;
-        egui::Window::new(tr("Горячие клавиши", "Keyboard shortcuts")).open(&mut open).resizable(false).collapsible(false).show(
-            ctx,
-            |ui| {
-                egui::Grid::new("help").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                    for (k, v) in help_rows() {
-                        ui.label(egui::RichText::new(k).strong());
-                        ui.label(v);
-                        ui.end_row();
-                    }
+        egui::Window::new(dialog_title(tr("Горячие клавиши", "Keyboard shortcuts")))
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .constrain_to(crate::titlebar::below_title_bar(ctx))
+            .show(ctx, |ui| {
+                let max_h = (crate::titlebar::below_title_bar(ctx).height() - 140.0).max(120.0);
+                egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
+                    egui::Grid::new("help").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+                        for (k, v) in help_rows() {
+                            ui.label(egui::RichText::new(k).weak());
+                            ui.label(v);
+                            ui.end_row();
+                        }
+                    });
                 });
                 if let Some(ms) = self.startup_ms {
                     ui.separator();
@@ -742,20 +868,22 @@ impl ViewerApp {
                     );
                 }
                 ui.label(egui::RichText::new(format!("3DViewer {}", env!("CARGO_PKG_VERSION"))).weak());
-            },
-        );
+            });
         self.show_help = open;
 
         let mut open = self.show_background;
         let previews = if open { self.env_previews(ctx) } else { Vec::new() };
         let mut pick_hdr = false;
-        egui::Window::new(tr("Фон и окружение", "Background & environment")).open(&mut open).resizable(false).collapsible(false).show(
-            ctx,
-            |ui| {
+        egui::Window::new(dialog_title(tr("Фон и окружение", "Background & environment")))
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .constrain_to(crate::titlebar::below_title_bar(ctx))
+            .show(ctx, |ui| {
                 pick_hdr = self.environment_section(ui, &previews);
                 ui.separator();
                 let s = &mut self.settings;
-                ui.label(egui::RichText::new(tr("Цвет фона", "Background colour")).strong());
+                ui.label(crate::theme::semibold(tr("Цвет фона", "Background colour")));
                 ui.horizontal_wrapped(|ui| {
                     for (ru, en, top, bottom, grad) in BG_PRESETS {
                         let (r, resp) = ui.allocate_exact_size(egui::vec2(44.0, 30.0), egui::Sense::click());
@@ -772,7 +900,7 @@ impl ViewerApp {
                         p.add(mesh);
                         let active = s.bg_top == *top && (!*grad || s.bg_bottom == *bottom) && s.bg_gradient == *grad;
                         let stroke = if active {
-                            egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 160, 255))
+                            egui::Stroke::new(2.0, crate::theme::palette_of(ui.ctx()).accent)
                         } else {
                             egui::Stroke::new(1.0, egui::Color32::from_gray(90))
                         };
@@ -804,8 +932,7 @@ impl ViewerApp {
                         ui.end_row();
                     }
                 });
-            },
-        );
+            });
         self.show_background = open;
         if pick_hdr && let Some(path) = rfd::FileDialog::new().add_filter("HDRI (Radiance .hdr)", &["hdr"]).pick_file() {
             self.settings.env_hdr = Some(path);
@@ -813,47 +940,64 @@ impl ViewerApp {
         }
 
         let mut open = self.show_view_settings;
-        egui::Window::new(tr("Настройки", "Settings")).open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
-            let s = &mut self.settings;
-            egui::Grid::new("vs").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                ui.label(tr("Угол обзора", "Field of view"));
-                ui.add(egui::Slider::new(&mut s.fov_deg, 15.0..=100.0).suffix("°"));
-                ui.end_row();
-                ui.label(tr("Яркость света", "Light intensity"));
-                ui.add(egui::Slider::new(&mut s.light_intensity, 0.0..=3.0));
-                ui.end_row();
-                ui.label(tr("Размер точек", "Point size"));
-                ui.add(egui::Slider::new(&mut s.point_size, 1.0..=12.0).suffix(" px"));
-                ui.end_row();
-                ui.label(tr("Цвета вершин", "Vertex colours"));
-                ui.vertical(|ui| {
-                    ui.checkbox(&mut s.vcolor_default, tr("glTF, PLY, STL, 3MF, OFF", "glTF, PLY, STL, 3MF, OFF"));
-                    ui.checkbox(&mut s.vcolor_dcc, tr("FBX, OBJ, DAE, 3DS, BLEND", "FBX, OBJ, DAE, 3DS, BLEND"));
+        let theme_before = self.settings.theme;
+        egui::Window::new(dialog_title(tr("Настройки", "Settings")))
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .constrain_to(crate::titlebar::below_title_bar(ctx))
+            .show(ctx, |ui| {
+                let s = &mut self.settings;
+                egui::Grid::new("vs").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                    ui.label(tr("Тема", "Theme"));
+                    ui.horizontal(|ui| {
+                        use crate::settings::ThemePref;
+                        ui.radio_value(&mut s.theme, ThemePref::System, tr("как в системе", "system"));
+                        ui.radio_value(&mut s.theme, ThemePref::Light, tr("светлая", "light"));
+                        ui.radio_value(&mut s.theme, ThemePref::Dark, tr("тёмная", "dark"));
+                    });
+                    ui.end_row();
+                    ui.label(tr("Угол обзора", "Field of view"));
+                    ui.add(egui::Slider::new(&mut s.fov_deg, 15.0..=100.0).suffix("°"));
+                    ui.end_row();
+                    ui.label(tr("Яркость света", "Light intensity"));
+                    ui.add(egui::Slider::new(&mut s.light_intensity, 0.0..=3.0));
+                    ui.end_row();
+                    ui.label(tr("Размер точек", "Point size"));
+                    ui.add(egui::Slider::new(&mut s.point_size, 1.0..=12.0).suffix(" px"));
+                    ui.end_row();
+                    ui.label(tr("Цвета вершин", "Vertex colours"));
+                    ui.vertical(|ui| {
+                        ui.checkbox(&mut s.vcolor_default, tr("glTF, PLY, STL, 3MF, OFF", "glTF, PLY, STL, 3MF, OFF"));
+                        ui.checkbox(&mut s.vcolor_dcc, tr("FBX, OBJ, DAE, 3DS, BLEND", "FBX, OBJ, DAE, 3DS, BLEND"));
+                    });
+                    ui.end_row();
+                    ui.label(tr("Язык", "Language"));
+                    ui.horizontal(|ui| {
+                        let mut choice = s.language;
+                        ui.radio_value(&mut choice, None, tr("системный", "system"));
+                        ui.radio_value(&mut choice, Some(Lang::Ru), "Русский");
+                        ui.radio_value(&mut choice, Some(Lang::En), "English");
+                        if choice != s.language {
+                            s.language = choice;
+                            crate::i18n::set_lang(choice.unwrap_or_else(crate::i18n::detect));
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(tr("Обновления", "Updates"));
+                    ui.checkbox(&mut s.auto_update, tr("Проверять при запуске (раз в сутки)", "Check on start-up (once a day)"));
+                    ui.end_row();
                 });
-                ui.end_row();
-                ui.label(tr("Язык", "Language"));
-                ui.horizontal(|ui| {
-                    let mut choice = s.language;
-                    ui.radio_value(&mut choice, None, tr("системный", "system"));
-                    ui.radio_value(&mut choice, Some(Lang::Ru), "Русский");
-                    ui.radio_value(&mut choice, Some(Lang::En), "English");
-                    if choice != s.language {
-                        s.language = choice;
-                        crate::i18n::set_lang(choice.unwrap_or_else(crate::i18n::detect));
-                    }
-                });
-                ui.end_row();
-                ui.label(tr("Обновления", "Updates"));
-                ui.checkbox(&mut s.auto_update, tr("Проверять при запуске (раз в сутки)", "Check on start-up (once a day)"));
-                ui.end_row();
+                if ui.button(format!("{} {}", icon::ARROW_COUNTER_CLOCKWISE, tr("Сбросить всё", "Reset all"))).clicked() {
+                    let recent = std::mem::take(&mut s.recent);
+                    let (language, last_update_check, skipped_version) = (s.language, s.last_update_check, s.skipped_version.take());
+                    *s = crate::settings::Settings { recent, language, last_update_check, skipped_version, ..Default::default() };
+                }
             });
-            if ui.button(format!("{} {}", icon::ARROW_COUNTER_CLOCKWISE, tr("Сбросить всё", "Reset all"))).clicked() {
-                let recent = std::mem::take(&mut s.recent);
-                let (language, last_update_check, skipped_version) = (s.language, s.last_update_check, s.skipped_version.take());
-                *s = crate::settings::Settings { recent, language, last_update_check, skipped_version, ..Default::default() };
-            }
-        });
         self.show_view_settings = open;
+        if self.settings.theme != theme_before {
+            crate::theme::apply(ctx, self.settings.theme);
+        }
 
         self.assoc_window(ctx);
         self.update_window(ctx);
@@ -939,9 +1083,6 @@ mod tests {
     }
 }
 
-const OK_GREEN: egui::Color32 = egui::Color32::from_rgb(110, 200, 120);
-const WARN_ORANGE: egui::Color32 = egui::Color32::from_rgb(240, 170, 80);
-
 fn open_url(url: &str) {
     let _ = std::process::Command::new("explorer").arg(url).spawn();
 }
@@ -986,7 +1127,7 @@ impl ViewerApp {
                         icon::ARROW_CIRCLE_UP,
                         tr("Доступна новая версия", "New version available:")
                     ))
-                    .color(egui::Color32::from_rgb(120, 180, 255)),
+                    .color(crate::theme::palette_of(ui.ctx()).accent_text),
                 );
                 if ui.button(tr("Подробнее…", "Details…")).clicked() {
                     self.open_update_window(ctx);
@@ -1001,7 +1142,7 @@ impl ViewerApp {
     fn assoc_window(&mut self, ctx: &egui::Context) {
         use crate::loaders::SUPPORTED_EXTENSIONS as ALL;
         let mut open = self.show_assoc;
-        egui::Window::new(tr("Ассоциации файлов", "File associations")).open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+        egui::Window::new(dialog_title(tr("Ассоциации файлов", "File associations"))).open(&mut open).resizable(false).collapsible(false).constrain_to(crate::titlebar::below_title_bar(ctx)).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(tr("Отметьте форматы, которые должен открывать 3DViewer.", "Tick the formats 3DViewer should open."));
                 if ui.small_button(icon::ARROWS_CLOCKWISE).on_hover_text(tr("Перечитать из реестра", "Re-read from the registry")).clicked() {
@@ -1025,7 +1166,7 @@ impl ViewerApp {
                     }
                     ui.label(crate::assoc::format_name(row.ext));
                     if row.is_default {
-                        ui.label(egui::RichText::new(format!("{} 3DViewer", icon::CHECK)).color(OK_GREEN));
+                        ui.label(egui::RichText::new(format!("{} 3DViewer", icon::CHECK)).color(ok_green(ui.ctx())));
                     } else if let Some(app) = &row.default_app {
                         ui.label(app);
                     } else {
@@ -1111,9 +1252,13 @@ impl ViewerApp {
         }
         let mut open = self.show_update;
         let mut action = None;
-        egui::Window::new(tr("Обновления", "Updates")).open(&mut open).resizable(false).collapsible(false).default_width(400.0).show(
-            ctx,
-            |ui| {
+        egui::Window::new(dialog_title(tr("Обновления", "Updates")))
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .constrain_to(crate::titlebar::below_title_bar(ctx))
+            .default_width(400.0)
+            .show(ctx, |ui| {
                 ui.label(format!("{}: {}", tr("Установлена версия", "Installed version"), env!("CARGO_PKG_VERSION")));
                 ui.add_space(4.0);
                 match &self.updater.state {
@@ -1134,7 +1279,7 @@ impl ViewerApp {
                                 tr("Это последняя версия", "You have the latest version"),
                                 tr("на GitHub", "on GitHub")
                             ))
-                            .color(OK_GREEN),
+                            .color(ok_green(ui.ctx())),
                         );
                     }
                     State::Available(rel) => {
@@ -1198,7 +1343,7 @@ impl ViewerApp {
                                 rel.version,
                                 tr("установлена и проверена.", "is installed and verified.")
                             ))
-                            .color(OK_GREEN),
+                            .color(ok_green(ui.ctx())),
                         );
                         ui.label(tr("Она запустится при следующем старте.", "It runs from the next start."));
                         if ui.button(format!("{} {}", icon::ARROWS_CLOCKWISE, tr("Перезапустить сейчас", "Restart now"))).clicked()
@@ -1207,7 +1352,7 @@ impl ViewerApp {
                         }
                     }
                     State::Failed(e) => {
-                        ui.label(egui::RichText::new(format!("{} {e}", icon::WARNING)).color(WARN_ORANGE));
+                        ui.label(egui::RichText::new(format!("{} {e}", icon::WARNING)).color(warn_colour(ui.ctx())));
                         ui.horizontal(|ui| {
                             if ui.button(tr("Повторить", "Retry")).clicked() {
                                 action = Some(Action::Check);
@@ -1232,8 +1377,7 @@ impl ViewerApp {
                     }
                     ui.checkbox(&mut self.settings.auto_update, tr("Проверять при запуске", "Check on start-up"));
                 });
-            },
-        );
+            });
         match action {
             Some(Action::Check) => self.updater.check(ctx, false),
             Some(Action::Install) => self.updater.install(ctx),
@@ -1261,7 +1405,7 @@ impl ViewerApp {
     fn environment_section(&mut self, ui: &mut egui::Ui, previews: &[(crate::render::env::EnvPreset, egui::TextureId)]) -> bool {
         use crate::render::env::EnvPreset;
         let mut pick = false;
-        ui.label(egui::RichText::new(tr("Окружение (HDRI)", "Environment (HDRI)")).strong());
+        ui.label(crate::theme::semibold(tr("Окружение (HDRI)", "Environment (HDRI)")));
         ui.label(
             egui::RichText::new(tr(
                 "Освещение и отражения от панорамы вокруг модели.",
@@ -1280,7 +1424,7 @@ impl ViewerApp {
                         ui.painter().rect_stroke(
                             r.rect.expand(1.0),
                             4.0,
-                            egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 160, 255)),
+                            egui::Stroke::new(2.0, crate::theme::palette_of(ui.ctx()).accent),
                             egui::StrokeKind::Outside,
                         );
                     }
@@ -1343,7 +1487,7 @@ impl ViewerApp {
             }
         }
         if let Some(e) = &self.env_error {
-            ui.label(egui::RichText::new(format!("{} {e}", icon::WARNING)).color(WARN_ORANGE).small());
+            ui.label(egui::RichText::new(format!("{} {e}", icon::WARNING)).color(warn_colour(ui.ctx())).small());
         }
         pick
     }
@@ -1386,7 +1530,7 @@ impl ViewerApp {
     }
 
     fn fly_panel(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new(format!("{}  {}", icon::PERSON_SIMPLE_WALK, tr("Прогулка", "Walk"))).strong());
+        ui.label(crate::theme::semibold(format!("{}  {}", icon::PERSON_SIMPLE_WALK, tr("Прогулка", "Walk"))));
         ui.label(
             egui::RichText::new(tr(
                 "WASD или стрелки — идти, Q/E — вниз/вверх, Shift — бегом, мышь с зажатой кнопкой — смотреть, колесо — скорость",
@@ -1409,7 +1553,7 @@ impl ViewerApp {
             Tool::Distance => (icon::RULER, tr("Линейка", "Ruler")),
             _ => (icon::RULER, tr("Измерения", "Measurements")),
         };
-        ui.label(egui::RichText::new(format!("{glyph}  {title}")).strong());
+        ui.label(crate::theme::semibold(format!("{glyph}  {title}")));
         let hint = match self.tool {
             Tool::Distance => Some(tr(
                 "Кликните две точки на модели. ПКМ — убрать последнюю точку, Esc — выход.",
@@ -1481,7 +1625,7 @@ impl ViewerApp {
 
     fn slice_panel(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("{}  {}", icon::KNIFE, tr("Срез", "Section"))).strong());
+            ui.label(crate::theme::semibold(format!("{}  {}", icon::KNIFE, tr("Срез", "Section"))));
             for (i, n) in ["X", "Y", "Z"].into_iter().enumerate() {
                 ui.selectable_value(&mut self.slice.axis, i, n);
             }

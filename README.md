@@ -36,6 +36,9 @@ After that the app updates itself: Help → Check for updates….
 
 ## Features
 
+- **Windows 11 look:** the menus and the model name sit in the title bar, the rest follows Microsoft's
+  Fluent design (Segoe UI, system accent colour). Light or dark follows Windows; View → Settings → Theme
+  overrides it. Window snapping, snap layouts on the maximize button and resizing work as in any Windows app.
 - **Display modes:** PBR materials, clay, unlit, normals, UV checker, vertex colours, hidden-line wireframe, points.
 - **Toggles:** edges over the model, textures, flat shading, vertex colours, back-face culling, grid, axes,
   bounding box, orthographic projection, Z-up.
