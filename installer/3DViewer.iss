@@ -1,9 +1,9 @@
 ; 3DViewer installer: per-user (no admin rights), %LOCALAPPDATA%\Programs\3DViewer by default.
-; Build: iscc installer\3DViewer.iss /DAppVersion=0.4.1
+; Build: iscc installer\3DViewer.iss /DAppVersion=0.5.0
 ; The updater inside the app keeps working because the folder is writable by the user.
 
 #ifndef AppVersion
-  #define AppVersion "0.4.1"
+  #define AppVersion "0.5.0"
 #endif
 #ifndef SourceExe
   #define SourceExe "..\target\release\viewer3d.exe"
