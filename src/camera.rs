@@ -195,6 +195,12 @@ impl OrbitCamera {
         self.distance = self.scene_radius / (self.fov_y * 0.5).sin() * 1.05;
     }
 
+    /// Back to the start-up view with no model: forgets the model's framing, size and
+    /// up axis, keeps the user's projection (ortho, field of view) and walk mode.
+    pub fn reset(&mut self) {
+        *self = Self { ortho: self.ortho, fov_y: self.fov_y, fly: self.fly, ..Self::default() };
+    }
+
     pub fn set_preset(&mut self, p: ViewPreset) {
         let d = 89.9f32.to_radians();
         let (yaw, pitch) = match p {
@@ -293,6 +299,25 @@ mod tests {
         let mut c = OrbitCamera { fly: true, scene_radius: 800.0, distance: 2000.0, ..Default::default() };
         c.target = Vec3::new(10.0, 2.0, 10.0);
         assert!(c.view_proj(1.7).is_finite());
+    }
+
+    #[test]
+    fn reset_forgets_the_model_and_keeps_projection_and_walk() {
+        let user = |c: OrbitCamera| OrbitCamera { ortho: true, fov_y: 60f32.to_radians(), fly: true, ..c };
+        let mut c = user(OrbitCamera { z_up: true, ..Default::default() });
+        let mut b = Aabb::empty();
+        b.extend(Vec3::new(-40.0, -10.0, 0.0));
+        b.extend(Vec3::new(160.0, 90.0, 55.0));
+        c.frame(&b);
+        c.orbit(120.0, -40.0);
+        c.pan(30.0, 10.0, 600.0);
+        c.animate_to(1.0, 0.5);
+        c.reset();
+        let fresh = user(OrbitCamera::default());
+        assert_eq!((c.target, c.yaw, c.pitch, c.distance), (fresh.target, fresh.yaw, fresh.pitch, fresh.distance));
+        assert_eq!((c.z_up, c.scene_radius, c.scene_center), (fresh.z_up, fresh.scene_radius, fresh.scene_center));
+        assert_eq!((c.ortho, c.fov_y, c.fly), (fresh.ortho, fresh.fov_y, fresh.fly));
+        assert!(c.anim.is_none());
     }
 
     #[test]

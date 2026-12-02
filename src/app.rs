@@ -460,6 +460,7 @@ impl ViewerApp {
         self.player = None;
         self.measures.clear();
         self.pending.clear();
+        self.camera.reset();
         if let Some(r) = self.renderer.as_mut() {
             r.clear_scene();
         }
