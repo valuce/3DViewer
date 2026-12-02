@@ -490,9 +490,12 @@ impl ViewerApp {
                 self.show_view_settings = st;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut help = self.show_help;
-                if tool_toggle(ui, &mut help, icon::QUESTION, tr("Справка", "Help"), tr("Горячие клавиши", "Keyboard shortcuts"), "F1") {
-                    self.show_help = help;
+                // A file with a cross, not a bare X: the window's close button sits right above.
+                let close = ui.add_enabled_ui(self.summary.is_some(), |ui| {
+                    tool_button(ui, icon::FILE_X, tr("Закрыть модель", "Close model"), tr("Убрать модель из окна", "Remove the model from the window"), "")
+                });
+                if close.inner {
+                    self.close_model(ctx);
                 }
                 tool_toggle(ui, &mut self.settings.show_info, icon::INFO, tr("Информация", "Info"), tr("Панель информации о модели", "Model info panel"), "I");
             });
